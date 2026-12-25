@@ -84,3 +84,24 @@ test("createExpense mints unique ids", () => {
   const b = createExpense(2, "fun", "", "2026-09-01", 1000);
   assert.notEqual(a.id, b.id);
 });
+
+test("CSV preserves quoted fields and embedded line breaks", () => {
+  const rows = [
+    { ...SAMPLE[0]!, id: 'a,"1"', category: "food, drinks", description: 'tea "large"\r\nwith milk' },
+    { ...SAMPLE[1]!, description: "line 1\n\nline 3" },
+    { ...SAMPLE[2]!, description: "a\rb" },
+  ];
+  assert.deepEqual(fromCsv(toCsv(rows)), { expenses: rows, skipped: 0 });
+});
+
+test("CSV counts invalid records without losing adjacent rows", () => {
+  const csv = [
+    toCsv([SAMPLE[0]!]),
+    '2,10,food,"tea"extra,2026-09-01',
+    '3,20,food,x,2026-09-01,extra',
+    '',
+    toCsv([SAMPLE[1]!]).split("\n")[1],
+    '4,30,food,"unfinished',
+  ].join("\r\n");
+  assert.deepEqual(fromCsv(csv), { expenses: SAMPLE.slice(0, 2), skipped: 3 });
+});

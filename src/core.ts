@@ -81,25 +81,67 @@ export function topCategories(expenses: Expense[], month: string): Array<{ categ
 /** Export as CSV: id,amount,category,description,date */
 export function toCsv(expenses: Expense[]): string {
   const escape = (value: string): string =>
-    /[",\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+    /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
   const lines = ["id,amount,category,description,date"];
   for (const e of expenses) {
     lines.push(
-      [e.id, String(e.amount), escape(e.category), escape(e.description), e.date].join(","),
+      [escape(e.id), String(e.amount), escape(e.category), escape(e.description), e.date].join(","),
     );
   }
   return lines.join("\n");
 }
 
+/** Quoted line breaks are field data. Yield null for a malformed record. */
+function* csvRows(text: string): Generator<string[] | null> {
+  let fields: string[] = [];
+  let field = "";
+  let quoted = false;
+  let closed = false;
+  let invalid = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch !== '"') field += ch;
+      else if (text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else {
+        quoted = false;
+        closed = true;
+      }
+    } else if (ch === "," || ch === "\r" || ch === "\n") {
+      if (ch === ",") {
+        fields.push(field);
+      } else {
+        if (invalid || closed || fields.length || field.trim()) {
+          yield invalid ? null : [...fields, field];
+        }
+        if (ch === "\r" && text[i + 1] === "\n") i++;
+        fields = [];
+        invalid = false;
+      }
+      field = "";
+      closed = false;
+    } else if (ch === '"' && !field && !closed) {
+      quoted = true;
+    } else {
+      if (closed || ch === '"') invalid = true;
+      field += ch;
+    }
+  }
+  if (quoted || invalid) yield null;
+  else if (closed || fields.length || field.trim()) yield [...fields, field];
+}
+
 /** Parse a CSV in the same format; skips the header and bad rows. */
 export function fromCsv(text: string): { expenses: Expense[]; skipped: number } {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== "");
-  if (lines.length === 0) return { expenses: [], skipped: 0 };
+  const rows = csvRows(text);
+  rows.next(); // header
   const expenses: Expense[] = [];
   let skipped = 0;
-  for (const line of lines.slice(1)) {
-    const parts = line.split(",");
-    if (parts.length < 5) {
+  for (const parts of rows) {
+    if (!parts || parts.length !== 5) {
       skipped++;
       continue;
     }
